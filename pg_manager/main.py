@@ -91,6 +91,18 @@ class DBConnectionsManager:
         # Close database connection
         await self._client.disconnect(connection_id)
 
+    async def disconnect_all(self) -> None:
+        """Disconnect from all database servers"""
+
+        # Close all databse connections - ignore errors
+        for connection_id in self._connections:
+            await self._client.disconnect(connection_id)
+
+        # Close all ssh connections
+        await self._ssh_manager.close_all()
+
+        self._connections.clear()
+
     async def read(self, connection_id: str, query: str, args: list[list] = None):
         """Read (select) rows from database"""
 
