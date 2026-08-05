@@ -81,15 +81,15 @@ class DBConnectionsManager:
         await self._client.connect(connection.db_config)
 
     async def disconnect(self, connection_id: str) -> None:
-        """Disconnect from database server"""
+        """Disconnect from specific database server"""
 
         connection = self._get_connection(connection_id, True)
 
-        if connection.ssh_id:  # Close SSH and tunnels
-            await self._ssh_manager.close_ssh(connection.ssh_id)
-
         # Close database connection
         await self._client.disconnect(connection_id)
+
+        if connection.ssh_id:  # Close SSH and tunnels
+            await self._ssh_manager.close_ssh(connection.ssh_id)
 
     async def disconnect_all(self) -> None:
         """Disconnect from all database servers"""
