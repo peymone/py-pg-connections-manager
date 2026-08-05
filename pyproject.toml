@@ -1,0 +1,27 @@
+[build-system]
+requires = ["hatchling>=1.26"]     
+build-backend = "hatchling.build"
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+[tool.hatch.build.targets.wheel]
+packages = ["pg_manager"]
+
+[project]
+authors = [{name = "Vladimir Reymer", email = "vladimireymer@gmail.com"}]
+description = "Postgres connections manager"
+readme = "readme.md"
+name = "pg_manager"
+version="1.0.0"
+license = "MIT"
+
+# Python version and dependencies
+requires-python = ">=3.11.3"
+dependencies = [
+    "ssh_manager @git+https://github.com/peymone/py-ssh-connections-manager",
+    "asyncpg==0.31.0",
+]
+
+[project.urls]
+repository = "https://github.com/peymone/py-pg-connections-manager.git"
