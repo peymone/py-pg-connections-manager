@@ -88,10 +88,10 @@ class AsyncPGClient(DBClient):
                     rows = await conn.fetch(query)
 
                 if args and len(args) == 1:
-                    rows = await conn.fetch(query, args[0])
+                    rows = await conn.fetch(query, *args[0])
 
                 if args and len(args) > 1:
-                    rows = await conn.fecthmany(query, args)
+                    rows = await conn.fetchmany(query, args)
 
                 return [dict(row) for row in rows]
 
@@ -114,13 +114,13 @@ class AsyncPGClient(DBClient):
 
             pool = self._pools.get(id)
 
-            async with pool() as conn:
+            async with pool.acquire() as conn:
 
                 if not args:
                     status = await conn.execute(query)
 
                 if args and len(args) == 1:
-                    status = await conn.execute(query, args)
+                    status = await conn.execute(query, *args[0])
 
                 if args and len(args) > 1:
                     status = await conn.executemany(query, args)
