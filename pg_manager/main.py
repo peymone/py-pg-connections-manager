@@ -7,6 +7,7 @@ import pg_manager.errors as er
 # Built-In modules
 from dataclasses import dataclass
 from typing import Literal
+from asyncio import sleep
 
 
 @dataclass
@@ -18,11 +19,17 @@ class DBConnection:
 
 class DBConnectionsManager:
     def __init__(
-        self, client: Literal["asyncpg"], ssh_manager: SSHConnectionManager = None
+        self,
+        client: Literal["asyncpg"],
+        keep_alive: bool = False,
+        keep_alive_reconn_period: float = 0,
+        ssh_manager: SSHConnectionManager = None,
     ):
         self._connections: dict[str, DBConnection] = dict()
         self._client = init_client(client)
         self._ssh_manager = ssh_manager
+        self.keep_alive = keep_alive
+        self.keep_alive_reconn_period = keep_alive_reconn_period
 
     def _get_connection(self, connection_id: str, remove: bool = False) -> DBConnection:
         """Get connection by id or rise error"""
@@ -102,6 +109,16 @@ class DBConnectionsManager:
         await self._ssh_manager.close_all()
 
         self._connections.clear()
+
+    async def keep_alive_loop(self) -> None:
+        """Check connections status every N seconds and reconnect if needed"""
+
+        while self.keep_alive:
+            await sleep(self.keep_alive_reconn_period)
+
+            for connection_id in self._connections:
+                if not self._client.is_connected(connection_id):
+                    await self.reconnect(connection_id)
 
     async def read(self, connection_id: str, query: str, args: list[list] = None):
         """Read (select) rows from database"""
