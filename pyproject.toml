@@ -13,7 +13,7 @@ authors = [{name = "Vladimir Reymer", email = "vladimireymer@gmail.com"}]
 description = "Postgres connections manager"
 readme = "readme.md"
 name = "pg_manager"
-version="1.0.0"
+version="2.0.0"
 license = "MIT"
 
 # Python version and dependencies

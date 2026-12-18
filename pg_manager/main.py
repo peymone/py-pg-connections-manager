@@ -1,143 +1,138 @@
-# My modules
-from ssh_manager import SSHConnectionManager, SSHConfig, TunnelConfig
-from pg_manager.config import DBConnectionConfig
+# Project imports
+from pg_manager.config import DBManagerConfig, DBConnection, ConID
 from pg_manager.lib import init_client
 import pg_manager.errors as er
 
-# Built-In modules
-from dataclasses import dataclass
-from typing import Literal
+# Built-In imports
 from asyncio import sleep
 
 
-@dataclass
-class DBConnection:
-    db_config: DBConnectionConfig
-    ssh_id: str | None
-    tun_id: str | None
-
-
 class DBConnectionsManager:
-    def __init__(
-        self,
-        client: Literal["asyncpg"],
-        keep_alive: bool = False,
-        keep_alive_reconn_period: float = 0,
-        ssh_manager: SSHConnectionManager = None,
-    ):
-        self._connections: dict[str, DBConnection] = dict()
-        self._client = init_client(client)
-        self._ssh_manager = ssh_manager
-        self.keep_alive = keep_alive
-        self.keep_alive_reconn_period = keep_alive_reconn_period
+    def __init__(self, config: DBManagerConfig) -> None:
+        self._db_client = init_client(config.db_client)
+        self._ssh_manager = config.ssh_manager
+        self._connections: dict[ConID, DBConnection] = dict()
+        self._keep_connections_alive = config.keep_connections_alive
+        self._keep_connections_alive_period = config.keep_connections_alive_period
 
-    def _get_connection(self, connection_id: str, remove: bool = False) -> DBConnection:
-        """Get connection by id or rise error"""
+    @property
+    def keep_alive(self) -> bool:
+        return self._keep_connections_alive
 
-        if remove:
-            connection = self._connections.pop(connection_id, None)
-        else:
-            connection = self._connections.get(connection_id)
+    @keep_alive.setter
+    def keep_alive(self, value: bool) -> None:
+        self._keep_connections_alive = value
 
-        if not connection:
-            raise er.PGConnectionNotFoundError(connection_id)
+    def _get_connection(self, con_id: ConID) -> DBConnection:
+        """Get database connection by id or rise error"""
 
-        return connection
+        try:
+            return self._connections[con_id]
 
-    async def connect(
-        self,
-        db_config: DBConnectionConfig,
-        ssh_config: SSHConfig = None,
-        tun_config: TunnelConfig = None,
-    ) -> str:
-        """Connect to database with provided configs and return connection id"""
+        except KeyError:
+            raise er.PGConnectionNotFoundError(con_id)
 
-        connection_id = db_config.get_id()
-        connection = self._connections.get(connection_id)
+    def register(self, connections: list[DBConnection]) -> None:
+        """Register database connections in manager"""
 
-        # Check if connection already established
-        if connection and self._client.is_connected(connection_id):
-            return connection_id
+        for connection in connections:
+            self._connections[connection.id] = connection
 
-        ssh_id = tun_id = None
+    async def unregister(self, con_id: ConID) -> None:
+        """Close database connection and unregister it from manager"""
 
-        if ssh_config:  # Open SSH
-            ssh_id = await self._ssh_manager.open_ssh(ssh_config)
+        await self.disconnect(con_id)
+        del self._connections[con_id]
 
-        if tun_config:  # Open tunnel
-            tun_id = await self._ssh_manager.open_tunnel(ssh_id, tun_config)
+    async def unregister_all(self) -> None:
+        """Close all database connections and unregister it from manager"""
 
-        # Connect to database
-        await self._client.connect(db_config)
-        self._connections[connection_id] = DBConnection(db_config, ssh_id, tun_id)
+        await self.disconnect_all()
+        self._connections.clear()
 
-        return connection_id
+    async def connect(self, con_id: ConID) -> None:
+        """Connect to registered database connection by id"""
 
-    async def reconnect(self, connection_id: str = None) -> None:
-        """Disconnect from database and connect again"""
+        connection = self._get_connection(con_id)
 
-        connection = self._get_connection(connection_id)
+        # Check if connection with DB already established
+        if self._db_client.is_connected(connection.db_id):
+            return
 
-        # Disconnect from database server
-        await self._client.disconnect(connection_id)
+        if connection.ssh_cfg:  # Open SSH
+            ssh_id = await self._ssh_manager.open_ssh(connection.ssh_cfg)
 
-        if connection.ssh_id:  # Reconnect to SSH
-            await self._ssh_manager.reopen_ssh_tunnels(connection.ssh_id)
+        if connection.tun_cfg:  # Create tunnel
+            tun_id = await self._ssh_manager.open_tunnel(ssh_id, connection.tun_cfg)
 
         # Connect to database
-        await self._client.connect(connection.db_config)
+        await self._db_client.connect(connection.db_cfg)
 
-    async def disconnect(self, connection_id: str) -> None:
-        """Disconnect from specific database server"""
+    async def connect_all(self) -> None:
+        """Connect to all registered database connections"""
 
-        connection = self._get_connection(connection_id, True)
+        for con_id in self._connections:
+            await self.connect(con_id)
 
-        # Close database connection
-        await self._client.disconnect(connection_id)
+    async def disconnect(self, con_id: ConID) -> None:
+        """Disconnect from specific database (do not unregister it from manager)"""
 
-        if connection.ssh_id:  # Close SSH and tunnels
+        connection = self._get_connection(con_id)
+
+        # Close database connection - ignore errors
+        await self._db_client.disconnect(connection.db_id)
+
+        if connection.ssh_cfg:  # Close SSH and tunnels
             await self._ssh_manager.close_ssh(connection.ssh_id)
 
     async def disconnect_all(self) -> None:
-        """Disconnect from all database servers"""
+        """Disconnect from all registered databases (do not unregister it from manager)"""
 
-        # Close all databse connections - ignore errors
-        for connection_id in self._connections:
-            await self._client.disconnect(connection_id)
+        for con_id in self._connections:
+            await self.disconnect(con_id)
 
-        # Close all ssh connections
-        await self._ssh_manager.close_all()
+    async def reconnect(self, con_id: ConID) -> None:
+        """Disconnect from database and connect again"""
 
-        self._connections.clear()
+        await self.disconnect(con_id)
+        await self.connect(con_id)
+
+    async def reconnect_all(self) -> None:
+        """Disconnect from all registered database and connect again"""
+
+        await self.disconnect_all()
+        await self.connect_all()
 
     async def keep_alive_loop(self) -> None:
         """Check connections status every N seconds and reconnect if needed"""
 
         while self.keep_alive:
-            await sleep(self.keep_alive_reconn_period)
+            await sleep(self._keep_connections_alive_period)
 
-            for connection_id in self._connections:
-                if not self._client.is_connected(connection_id):
-                    await self.reconnect(connection_id)
+            for connection in self._connections.values():
+                if self._db_client.is_connected(connection.id):
+                    continue
 
-    async def read(self, connection_id: str, query: str, args: list[list] = None):
+                await self.reconnect(connection.id)
+
+    async def read(self, con_id: ConID, query: str, args: list[list] = None) -> str:
         """Read (select) rows from database"""
 
-        _ = self._get_connection(connection_id)
+        connection = self._get_connection(con_id)
 
         # Check connection status
-        if not self._client.is_connected(connection_id):
-            await self.reconnect(connection_id)
+        if not self._db_client.is_connected(connection.db_id):
+            await self.reconnect(con_id)
 
-        return await self._client.read(connection_id, query, args)
+        return await self._db_client.read(connection.db_id, query, args)
 
-    async def exec(self, connection_id: str, query: str, args: list[list] = None):
+    async def exec(self, con_id: ConID, query: str, args: list[list] = None) -> str:
         """Execute (insert, update, delete) query in database"""
 
-        _ = self._get_connection(connection_id)
+        connection = self._get_connection(con_id)
 
         # Check connection status
-        if not self._client.is_connected(connection_id):
-            await self.reconnect(connection_id)
+        if not self._db_client.is_connected(connection.db_id):
+            await self.reconnect(con_id)
 
-        return await self._client.exec(connection_id, query, args)
+        return await self._db_client.exec(connection.db_id, query, args)

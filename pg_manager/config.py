@@ -1,8 +1,23 @@
+from ssh_manager import SSHConnectionManager, SSHConfig, TunnelConfig
+
+# Built-In imports
+from typing import NewType, Literal
 from dataclasses import dataclass
+
+DbID = NewType("DbID", str)
+ConID = NewType("ConID", str)
 
 
 @dataclass
-class DBConnectionConfig:
+class DBManagerConfig:
+    db_client: Literal["asyncpg"]
+    ssh_manager: SSHConnectionManager
+    keep_connections_alive: bool = False
+    keep_connections_alive_period: int = 180
+
+
+@dataclass
+class DBConfig:
     host: str
     port: int
     user: str
@@ -17,7 +32,14 @@ class DBConnectionConfig:
     max_pool_conn: int = 1
     max_reconn_attemts: int = 10
 
-    def get_dsn(self) -> str:
+    @property
+    def id(self) -> DbID:
+        """Get DB connection id from config: user@host:port/dbname"""
+
+        return f"{self.user}@{self.host}:{self.port}/{self.dbname}"
+
+    @property
+    def dsn(self) -> str:
         """Get DB connection string from config, example: postgresql://user@host:port/dbname"""
 
         if self.password is not None:
@@ -40,17 +62,36 @@ class DBConnectionConfig:
 
         return connect_url
 
-    def get_id(self) -> str:
-        """Get DB connection id from config: user@host:port/dbname"""
-
-        return f"{self.user}@{self.host}:{self.port}/{self.dbname}"
-
-    def get_asyncpg_cfg(self) -> dict:
+    @property
+    def asyncpg_config(self) -> dict:
         """Get config parsed to asyncpg format"""
 
         return {
-            "dsn": self.get_dsn(),
+            "dsn": self.dsn,
             "ssl": self.use_ssl,
             "min_size": self.min_pool_conn,
             "max_size": self.max_pool_conn,
         }
+
+
+@dataclass
+class DBConnection:
+    db_cfg: DBConfig
+    ssh_cfg: SSHConfig | None = None
+    tun_cfg: TunnelConfig | None = None
+
+    @property
+    def ssh_id(self) -> str:
+        return self.ssh_cfg.get_connection_id()
+
+    @property
+    def tun_id(self) -> str:
+        return self.tun_cfg.get_tunnel_id()
+
+    @property
+    def db_id(self) -> DbID:
+        return self.db_cfg.id
+
+    @property
+    def id(self) -> ConID:
+        return f"DB:{self.db_id}|SSH:{self.ssh_id}|TUN:{self.tun_id}"

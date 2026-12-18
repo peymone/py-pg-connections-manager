@@ -1,12 +1,12 @@
-# My modules
-from pg_manager.config import DBConnectionConfig
+# Project imports
+from pg_manager.config import DBConfig, DbID
 from pg_manager.lib.base import DBClient
 import pg_manager.errors as er
 
-# Built-In modules
+# Built-In imports
 from asyncio import Lock, sleep
 
-# Third-Party modules
+# Third-Party imports
 import asyncpg
 
 
@@ -15,46 +15,33 @@ class AsyncPGClient(DBClient):
 
     def __init__(self):
 
-        self._pools: dict[str, asyncpg.Pool] = dict()
+        self._pools: dict[DbID, asyncpg.Pool] = dict()
         self._alock = Lock()
 
-    def is_connected(self, id: str) -> bool:
+    def is_connected(self, id: DbID) -> bool:
         """Ensure connection with DB is established"""
 
         pool = self._pools.get(id)
         return pool and not pool.is_closing()
 
-    async def connect(self, cfg: DBConnectionConfig) -> None:
+    async def connect(self, cfg: DBConfig) -> None:
         """Establish connection with database (limited attempts)"""
-
-        connection_id = cfg.get_id()
-        asyncpg_cfg = cfg.get_asyncpg_cfg()
-        last_error = None
 
         async with self._alock:  # Connect to database
             for attempt in range(cfg.max_reconn_attemts):
                 try:
+                    pool = await asyncpg.create_pool(**cfg.asyncpg_config)
+                    self._pools[cfg.id] = pool
 
-                    pool = await asyncpg.create_pool(**asyncpg_cfg)
-                    self._pools[connection_id] = pool
+                except Exception as error:  # Raise error on last attempt
+                    if attempt == cfg.max_reconn_attemts - 1:
+                        raise er.PGConnectionEstablishError(
+                            cfg.id, cfg.dsn, cfg.max_reconn_attemts
+                        ) from error
 
-                except Exception as error:
-                    last_error = error
+                    await sleep(cfg.reconn_delay)
 
-                    # Wait for next attempt (skip last)
-                    if attempt < cfg.max_reconn_attemts - 1:
-                        await sleep(cfg.reconn_delay)
-
-        if last_error:
-            try:
-                raise last_error
-
-            except Exception as e:
-                raise er.PGConnectionEstablishError(
-                    connection_id, asyncpg_cfg["dsn"], cfg.max_reconn_attemts
-                ) from e
-
-    async def disconnect(self, id: str) -> None:
+    async def disconnect(self, id: DbID) -> None:
         """Close connection with database"""
 
         async with self._alock:
@@ -67,11 +54,11 @@ class AsyncPGClient(DBClient):
             except Exception:
                 pass
 
-    async def read(self, id: str, query: str, args: list[list] = None) -> list[dict]:
+    async def read(self, id: DbID, query: str, args: list[list] = None) -> list[dict]:
         """Fetch (select) rows from database
 
         Args:
-            id (str): database connection id
+            id (DbID): database connection id
             query (str): sql query
             args (list[list], optional): arguments for query. Defaults to None.
 
@@ -98,11 +85,11 @@ class AsyncPGClient(DBClient):
         except Exception as e:
             raise er.PGQueryExecutionError(id, query) from e
 
-    async def exec(self, id: str, query: str, args: list[list] = None) -> str:
+    async def exec(self, id: DbID, query: str, args: list[list] = None) -> str:
         """Execute (insert, update, delete) query in database
 
         Args:
-            id (str): database connection id
+            id (DbID): database connection id
             query (str): sql query
             args (list[list], optional): arguments for query. Defaults to None.
 
