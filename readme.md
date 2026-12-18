@@ -6,22 +6,28 @@ Simple postgres connections manager for your projects, features:
 - SSH and Tunneling support
 - DB Connections managing
 - Reconnecting
+- Connections keep alive loop
 
 > P.S. Currently works with asyncpg as underlying client, but other clients can be easelly added too
 
 <h2>Usage example</h2>
 
 ```python
-# Create manager object
-ssh_manager = SSHConnectionManager(recon_attempts=5, recon_delay=1, client="asyncssh")
-db_manager = DBConnectionsManager(client="asyncpg", ssh_manager=ssh_manager)
+# Create some configs...
+manager_cfg = DBManagerConfig(...)
+db_config = DBConfig(...)
+con_config = DBConnection(...)
 
-# ... ssh, tunnels and db configs creating
+# Init manager object and register connections
+manager = DBConnectionsManager(manager_cfg)
 
-# Establish DB connection and select some data
-con_id = await db_manager.connect(db_cfg, ssh_cfg, tun_cfg)
-await db_manager.read(con_id, "SELECT * FROM tablename LIMIT 1")
+# Register connections and connect to DB servers
+manager.register([con_config]) # can be many 
+await manager.connect(con_config.id)
 
-# Close DB connection
-await db_manager.disconnect(con_id)
+# Do some nasty stuff in DB
+await manager.exec(con_config.id, 'SELECT pg_sleep(300)')
+
+# Close all DB connection
+await manager.disconnect_all()
 ```
