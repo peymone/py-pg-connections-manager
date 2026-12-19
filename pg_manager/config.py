@@ -53,7 +53,7 @@ class DBConfig:
             connect_url += "?"
 
             if self.appname:
-                connect_url += f"application_name={self.app_name}&"
+                connect_url += f"application_name={self.appname}&"
 
             if self.timeout:
                 connect_url += f"connect_timeout={self.timeout}&"
